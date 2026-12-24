@@ -25,21 +25,21 @@ Times are for 200 × 100 × 100 points on 4 cores of an Intel i5-1334U laptop ch
 
 ![A slice of the phantom with each sphere's position error before and after correction, and the errors in both scans](sphere-errors.png)
 
-The `fieldstraight` command was then checked with no such allowance. The skew of the coils was learned from the proton-density scan and used on the T1-weighted scan:
+The `fieldstraight` command was then checked with no such allowance. The skew of the coils was measured with `fieldstraight-coils` on the proton-density scan, where it found all 14 spheres by itself, and used on the T1-weighted scan:
 
 | T1-weighted scan | Position error (rms) |
 |---|---|
 | Uncorrected | 1.73 mm |
-| Coils corrected only | 1.07 mm |
+| Coils corrected only | 1.08 mm |
 | Field corrected only | 2.09 mm |
-| Field and coils corrected | 0.64 mm |
+| Field and coils corrected | 0.66 mm |
 
-**So correct both. On this scanner, correcting the field alone made positions worse.** The whole command took 11 s on the same laptop, or 80 s with `--brightness`. On battery and with other programs busy, it took 33 to 66 s. The uncorrected image it saves matches the published one, orientation included.
+**So correct both. On this scanner, correcting the field alone made positions worse.** The whole command took 11 s on the same laptop, or 80 s with `--brightness`. On battery and with other programs busy, it took 33 to 66 s, and once about 3 minutes. The uncorrected image it saves matches the published one, orientation included.
 
 What these numbers do not show:
 
 - **The gradient coils bend the image too.** The errors in the first table allow for a small skew between the gradient axes, fitted to the spheres. Without that allowance, field correction alone does not reduce the error (1.38 mm before, 1.70 mm after, on the proton-density scan).
-- The rings' sizes are fitted, not taken from a datasheet, so an overall scale error would go unnoticed.
+- The rings' sizes are fitted to the proton-density scan, not taken from a datasheet, so an overall scale error would go unnoticed.
 - One scanner, one phantom, no people. The coils' skew was learned and tested on the same phantom, scanned twice within half an hour, and only in the plane of the rings.
 - The paper's own code and data were not run, so the times are not a like-for-like race.
 
