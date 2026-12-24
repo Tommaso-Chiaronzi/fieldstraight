@@ -3,9 +3,10 @@
     uv run validation/command.py data/OSIIONE_Reference_System_Data_v1.zip
 
 The skew of the gradient coils is measured on the proton-density scan and used
-on the T1-weighted scan. The rings' sizes were not published, so they are taken
-from the proton-density scan too, which leaves out an even change of scale. Unlike in caliber_phantom.py, the errors make no
-allowance for a skew: the two rings must come out evenly spaced and round.
+on the T1-weighted scan. The rings' true sizes are not known for certain (see the
+README), so they are taken from the proton-density scan too, which leaves out an
+even change of scale. Unlike in caliber_phantom.py, the errors make no allowance
+for a skew: the two rings must come out evenly spaced and round.
 """
 from __future__ import annotations
 

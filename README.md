@@ -39,7 +39,7 @@ The `fieldstraight` command was then checked with no such allowance. The skew of
 What these numbers do not show:
 
 - **The gradient coils bend the image too.** The errors in the first table allow for a small skew between the gradient axes, fitted to the spheres. Without that allowance, field correction alone does not reduce the error (1.38 mm before, 1.70 mm after, on the proton-density scan).
-- The rings' sizes are fitted to the proton-density scan, not taken from a datasheet, so an overall scale error would go unnoticed.
+- The rings' sizes are fitted to the proton-density scan, not taken from a datasheet, so an overall scale error would go unnoticed. The authors' [digital phantom](https://gitlab.com/osii/phantoms/digital-phantom) uses ring radii of 52.5 and 22 mm, while the corrected scans give 54.4 and 23.4 mm. We don't know yet which is right, and have asked them.
 - One scanner, one phantom, no people. The coils' skew was learned and tested on the same phantom, scanned twice within half an hour, and only in the plane of the rings.
 - The paper's own code and data were not run, so the times are not a like-for-like race.
 
