@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import nifti
+from . import dicom, nifti
 from .cartesian import conjugate_phase, fourier, least_squares
 from .coils import measure_coils
 from .console import read_settings, shim_field
@@ -29,6 +29,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("field_scan", type=Path, help="raw scan that measured the field: one image per readout delay (ISMRMRD, .h5)")
     p.add_argument("output", type=Path, help="corrected image to write (.nii or .nii.gz)")
     p.add_argument("--before", type=Path, metavar="FILE", help="also save the uncorrected image, to compare")
+    p.add_argument("--dicom", type=Path, metavar="FOLDER", help="also save the corrected image as DICOM, for hospital viewers: one file per slice, in this folder")
     p.add_argument("--delays-ms", type=float, nargs="+", metavar="MS", help="the field scan's readout delays; read from meta.json if left out")
     p.add_argument("--coil-matrix", type=Path, metavar="FILE", help="text file with 3 x 3 numbers that correct skewed or mis-scaled gradient coils")
     p.add_argument("--brightness", action="store_true", help="also correct brightness where the image was squeezed or stretched (slower)")
@@ -37,14 +38,18 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _check_parent(path: Path) -> None:
+    if not path.parent.is_dir():
+        raise ValueError(f"the folder {path.parent} does not exist")
+
+
 def _check_outputs(paths, overwrite: bool) -> None:
     if len({p.resolve() for p in paths}) != len(paths):
         raise ValueError("the output and --before must be different files")
     for path in paths:
         if not path.name.lower().endswith(nifti.SUFFIXES):
             raise ValueError(f"{path} must end in .nii or .nii.gz")
-        if not path.parent.is_dir():
-            raise ValueError(f"the folder {path.parent} does not exist")
+        _check_parent(path)
         if path.exists() and not overwrite:
             raise ValueError(f"{path} already exists; add --overwrite to replace it")
 
@@ -138,9 +143,16 @@ def _report(scan: Scan, image, total_hz, dwell_s, beyond) -> None:
 def run(args: argparse.Namespace) -> None:
     outputs = [args.output] + ([args.before] if args.before else [])
     _check_outputs(outputs, args.overwrite)
+    if args.dicom:
+        _check_parent(args.dicom)
+        if any(args.dicom.resolve() in (p.resolve(), *p.resolve().parents) for p in outputs):
+            raise ValueError("--dicom needs a folder of its own, apart from the other output files")
+        dicom.check_folder(args.dicom, args.overwrite)
     matrix = read_coil_matrix(args.coil_matrix) if args.coil_matrix else None
     scan, field_scan = _read(args.scan), _read(args.field_scan)
     _same_setup(scan, field_scan)
+    if args.dicom and scan.directions is None:
+        raise ValueError(f"{args.scan}: {dicom.NO_DIRECTIONS}")
     settings, field_settings = read_settings(args.scan), read_settings(args.field_scan)
     delays = _delays(args.delays_ms, field_settings, field_scan)
     sign = -1 if args.reverse else 1
@@ -184,6 +196,10 @@ def run(args: argparse.Namespace) -> None:
     nifti.save(args.output, corrected, scan)
     if args.before:
         nifti.save(args.before, finish([np.abs(fourier(k)) for k in scan.kspace]), scan)
+    if args.dicom:
+        done = ["the magnet's uneven field", *(["skewed gradient coils"] if matrix is not None else []), *(["brightness"] if args.brightness else [])]
+        dicom.save(args.dicom, corrected, scan, f"Corrected for {', '.join(done)}")
+        outputs.append(args.dicom)
     _say(f"saved {' and '.join(str(p) for p in outputs)} in {time.perf_counter() - started:.0f} s")
     _say("Research only. Do not use for diagnosis.")
 
@@ -217,8 +233,7 @@ def _numbers(path: Path) -> np.ndarray:
 def run_coils(args: argparse.Namespace) -> None:
     if args.output.exists() and not args.overwrite:
         raise ValueError(f"{args.output} already exists; add --overwrite to replace it")
-    if not args.output.parent.is_dir():
-        raise ValueError(f"the folder {args.output.parent} does not exist")
+    _check_parent(args.output)
     layout = _numbers(args.layout)
     image, affine = nifti.load(args.image)
     voxel = np.linalg.norm(affine[:3, :3], axis=0)

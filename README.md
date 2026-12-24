@@ -91,10 +91,13 @@ fieldstraight scan.h5 field_scan.h5 corrected.nii.gz
 ```
 
 - `scan.h5` is the raw scan and `field_scan.h5` is a raw scan that measured the field, both in the open ISMRMRD format. The field scan holds the same image two or more times, with the readout delayed by a little more each time.
-- `corrected.nii.gz` is the result, in NIfTI format. Free viewers such as 3D Slicer and ITK-SNAP open it. Many hospital viewers read only DICOM and will not.
+- `corrected.nii.gz` is the result, in NIfTI format. Free viewers such as 3D Slicer and ITK-SNAP open it.
+- `--dicom slices` also saves the corrected image as DICOM, the format hospital viewers read: a folder with one file per slice, turned so that they appear upright.
 - `--before before.nii.gz` also saves the uncorrected image, so you can compare the two.
 
 If the scanner software (Nexus Console) left a `meta.json` next to each scan, the delays and the shim settings are read from there. Keep each scan in its own folder with its `meta.json`. Without one, give the delays yourself, for example `--delays-ms 0 0.75 1.5`, and use the same shim settings for both scans.
+
+The DICOM files are marked "RESEARCH ONLY, NOT FOR DIAGNOSIS" in the series name. They hold no patient name or ID, and scan settings such as the echo time are left empty, not guessed. If the scan file says nothing about orientation, `--dicom` is refused, because a viewer would mark left and right anyway. Brightness is rescaled, so its numbers mean nothing by themselves.
 
 The command says how far it moved things. It warns you when part of the object lies where the field was not measured, where the field folded the image onto itself, or when many readouts are missing. It refuses a field scan that is too noisy to give a smooth field, and files that are damaged or contradict themselves.
 

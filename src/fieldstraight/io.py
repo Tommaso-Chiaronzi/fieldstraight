@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +19,8 @@ class Scan:
     ``directions`` holds one unit vector per axis, pointing to the patient's
     left, back and head as the file states them, or None if it does not.
     ``filled`` is the share of phase-encode steps that were measured, in the
-    emptiest repetition. The others are zero.
+    emptiest repetition. The others are zero. ``taken`` is None if the file
+    does not say when.
     """
 
     kspace: np.ndarray
@@ -28,6 +30,7 @@ class Scan:
     filled: float
     directions: np.ndarray | None = None
     centre_mm: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    taken: datetime | None = None
 
     def crop(self, image: np.ndarray) -> np.ndarray:
         """Cut away readout oversampling from an image on the k-space grid."""
@@ -56,15 +59,26 @@ def _directions(head) -> np.ndarray | None:
     return found if straight else None
 
 
+def _taken(header) -> datetime | None:
+    for kind in ("study", "series"):
+        day, time = (header.findtext(f".//{{*}}{kind}{part}") for part in ("Date", "Time"))
+        try:
+            return datetime.fromisoformat(f"{day}T{(time or '00:00:00')[:8]}")
+        except ValueError:
+            continue
+    return None
+
+
 def read_ismrmrd(path: str | Path, group: str = "dataset") -> Scan:
     import h5py
 
     try:
         with h5py.File(path, "r") as f:
             xml, rows = f[group]["xml"][0], f[group]["data"][:]
-        encoding, head = ET.fromstring(xml).find(".//{*}encoding"), rows["head"]
+        header, head = ET.fromstring(xml), rows["head"]
     except (OSError, KeyError, ValueError, TypeError, ET.ParseError) as error:
         raise ValueError(f"this is not a readable ISMRMRD file ({error})") from error
+    encoding = header.find(".//{*}encoding")
     if encoding is None or encoding.findtext("{*}trajectory") != "cartesian":
         raise ValueError("only Cartesian scans can be read")
     shape = _triple(encoding, "{*}encodedSpace/{*}matrixSize", int)
@@ -128,4 +142,5 @@ def read_ismrmrd(path: str | Path, group: str = "dataset") -> Scan:
         filled=filled,
         directions=_directions(head),
         centre_mm=tuple(float(v) for v in head["position"][0]),
+        taken=_taken(header),
     )

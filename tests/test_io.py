@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import h5py
 import numpy as np
 import pytest
@@ -163,3 +165,17 @@ def test_odd_sizes_are_cropped_around_the_centre():
         scan = Scan(np.zeros((1, n, 1, 1)), (1.0, 1.0, 1.0), (keep, 1, 1), 1e-5, 1.0)
         kept = scan.crop(np.arange(n)[:, None, None])[:, 0, 0]
         assert len(kept) == keep and kept[keep // 2] == n // 2
+
+
+@pytest.mark.parametrize("info, expected", [
+    ("<seriesDate>2026-07-23</seriesDate><seriesTime>11:26:55</seriesTime>", datetime(2026, 7, 23, 11, 26, 55)),
+    ("<seriesDate>2026-07-23</seriesDate>", datetime(2026, 7, 23)),
+    ("<studyDate>2026-07-22</studyDate><seriesDate>2026-07-23</seriesDate>", datetime(2026, 7, 22)),
+    ("<studyDate>soon</studyDate><seriesDate>2026-07-23</seriesDate><seriesTime>11:26:55.250+02:00</seriesTime>", datetime(2026, 7, 23, 11, 26, 55)),
+    ("<seriesDate>2026-13-45</seriesDate>", None),
+    ("", None),
+])  # fmt: skip
+def test_reads_when_the_scan_was_taken(tmp_path, info, expected):
+    xml = XML.replace("<encoding>", f"<measurementInformation>{info}</measurementInformation><encoding>", 1)
+    lines = [(np.ones(10), (i, j, 0)) for i in range(4) for j in range(2)]
+    assert read_ismrmrd(write(tmp_path / "a.h5", lines, xml=xml)).taken == expected
