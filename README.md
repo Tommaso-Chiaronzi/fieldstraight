@@ -176,7 +176,7 @@ The radial script takes about two and a half minutes and runs the 1 × and 4 × 
 
 ## Limits
 
-One receive channel. One image per file: scans that hold several echoes or slices are refused. An overall shift of the image, from retuning the scanner between scans, is reported but not corrected. Radial scans are tested on simulations only, and there is no reader for a scanner's own radial files yet. Gradient coils are corrected only for a skew or scale that you have measured, or as part of a bend learned from flat walls. The command has been run on scans from one scanner. On Windows 11 (Python 3.13) and Linux it gives identical images. The tests also run on a Mac at every change, but no real scan has been corrected on one.
+One receive channel. One image per file: scans that hold several echoes or slices are refused. An overall shift of the image, from retuning the scanner between scans, is reported but not corrected. Radial scans are tested on simulations only, and there is no reader for a scanner's own radial files yet. Gradient coils are corrected only for a skew or scale that you have measured, or as part of a bend learned from flat walls. The DICOM files were checked with two independent readers (GDCM and dcm2niix), but not in a hospital's own viewer. The command has been run on scans from one scanner. On Windows 11 (Python 3.13) and Linux it gives identical images. The tests also run on a Mac at every change, but no real scan has been corrected on one.
 
 ## Licence
 
