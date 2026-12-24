@@ -23,6 +23,20 @@ def affine(scan: Scan, shape) -> np.ndarray:
     return out
 
 
+def load(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
+    """Read a 3D image and its voxel-to-mm matrix. Repetitions are averaged."""
+    import nibabel
+
+    try:
+        file = nibabel.load(path)
+        image = np.asarray(file.dataobj, float)
+    except (OSError, EOFError, ValueError, nibabel.filebasedimages.ImageFileError) as error:
+        raise ValueError(f"{path} can't be read as an image ({error})") from error
+    if image.ndim == 4:
+        image = image.mean(3)
+    return image, file.affine
+
+
 def save(path: str | Path, image: np.ndarray, scan: Scan) -> None:
     """Write a real image (readout, phase 1, phase 2[, repetition])."""
     import nibabel

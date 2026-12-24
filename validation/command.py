@@ -1,9 +1,10 @@
-"""Run the `fieldstraight` command on real scans, coil correction included.
+"""Run `fieldstraight` and `fieldstraight-coils` on real scans.
 
     uv run validation/command.py data/OSIIONE_Reference_System_Data_v1.zip
 
-The skew of the gradient coils is learned from the proton-density scan and
-used on the T1-weighted scan. Unlike in caliber_phantom.py, the errors make no
+The skew of the gradient coils is measured on the proton-density scan and used
+on the T1-weighted scan. The rings' sizes were not published, so they are taken
+from the proton-density scan too, which leaves out an even change of scale. Unlike in caliber_phantom.py, the errors make no
 allowance for a skew: the two rings must come out evenly spaced and round.
 """
 from __future__ import annotations
@@ -18,6 +19,7 @@ import numpy as np
 from caliber_phantom import FIELD_SCAN, ROUGH_CENTRES, SCANS, find_centre, fit, layout, left_out_errors, start_from
 
 from fieldstraight.cli import main as fieldstraight
+from fieldstraight.cli import main_coils as fieldstraight_coils
 
 
 def centres(path):
@@ -26,10 +28,10 @@ def centres(path):
     return np.array([find_centre(image / np.percentile(image, 95), (*c, -5), file.header.get_zooms()[0]) for c in ROUGH_CENTRES])
 
 
-def learn_coils(found):
-    """The skew and stretch, in the plane of the rings, that make them round."""
-    a, b = fit(lambda q: (layout(q) - found).ravel(), start_from(found)).x[9:]
-    return np.array([[1 + a, b, 0], [b, 1 - a, 0], [0, 0, 1]])
+def round_rings(found):
+    """The two rings as they should be: round, evenly spaced and lying flat."""
+    size = fit(lambda q: (layout(q) - found).ravel(), start_from(found)).x[:3]
+    return layout(np.r_[size, np.zeros(8)])
 
 
 def report(label, found):
@@ -47,20 +49,20 @@ def main(archive: str, keep: str | None = None) -> None:
         learn, test = (str(root / folder / "ismrmrd_data.h5") for folder in SCANS.values())
         field = str(root / FIELD_SCAN / "ismrmrd_data.h5")
 
-        def run(*args):
-            if fieldstraight([str(a) for a in args]):
+        def run(*args, command=fieldstraight):
+            if command([str(a) for a in args]):
                 sys.exit("the command failed")
 
         run(learn, field, out / "pd.nii.gz", "--before", out / "pd-before.nii.gz", "--overwrite")
-        coils = learn_coils(centres(out / "pd.nii.gz"))
-        np.savetxt(out / "coils.txt", coils, fmt="%.5f")
-        print(f"coils, learned from the proton-density scan:\n{coils.round(4)}\n")
+        np.savetxt(out / "rings.txt", round_rings(centres(out / "pd.nii.gz")), fmt="%.2f")
+        for name in ("pd", "pd-before"):
+            run(out / f"{name}.nii.gz", out / "rings.txt", out / f"{name}-coils.txt", "--diameter", 18.5, "--size-unknown", "--overwrite", command=fieldstraight_coils)
         run(test, field, out / "t1.nii.gz", "--before", out / "t1-before.nii.gz", "--overwrite")
-        run(test, field, out / "t1-coils.nii.gz", "--coil-matrix", out / "coils.txt", "--overwrite")
+        run(test, field, out / "t1-coils.nii.gz", "--coil-matrix", out / "pd-coils.txt", "--overwrite")
         print("T1-weighted scan, not used to learn the coils:")
         before = centres(out / "t1-before.nii.gz")
         report("uncorrected", before)
-        coils_only = learn_coils(centres(out / "pd-before.nii.gz"))
+        coils_only = np.loadtxt(out / "pd-before-coils.txt")
         report("coils corrected", np.linalg.solve(coils_only, before.T).T)
         report("field corrected", centres(out / "t1.nii.gz"))
         report("field and coils corrected", centres(out / "t1-coils.nii.gz"))

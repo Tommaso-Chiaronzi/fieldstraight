@@ -14,6 +14,7 @@ dependencies = ["numpy>=1.24", "h5py>=3.8", "finufft>=2.3", "nibabel>=5", "scipy
 
 [project.scripts]
 fieldstraight = "fieldstraight.cli:main"
+fieldstraight-coils = "fieldstraight.cli:main_coils"
 
 [dependency-groups]
 dev = ["pytest>=8", "simpleitk>=2.4"]

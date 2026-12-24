@@ -100,9 +100,25 @@ The command says how far it moved things. It warns you when part of the object l
 
 **On a new scanner, test it on an object of known shape first.** The command cannot tell whether a scanner counts the field in the opposite direction. If the object comes out more bent than before, add `--reverse`.
 
-**Correct skewed gradient coils too.** Coils that are slightly skewed or mis-scaled bend the image as well, and a field scan cannot show that. On the scanner we tested, positions got worse until this was corrected. Once you have measured it with an object of known shape, put it in a text file and add `--coil-matrix coils.txt`. The file holds 3 rows of 3 numbers: multiplied by a point's true position (along the readout, first and second phase directions, in mm from the centre), they give the position where it shows up. A perfect scanner has ones on the diagonal and zeros elsewhere. `validation/command.py` shows how to work the numbers out from a phantom.
+**Correct skewed gradient coils too.** Coils that are slightly skewed or mis-scaled bend the image as well, and a field scan cannot show that. On the scanner we tested, positions got worse until this was corrected. The next section shows how to measure it. Then add `--coil-matrix coils.txt`.
 
 `--brightness` also corrects brightness where the field squeezed or stretched the image, and is slower. `fieldstraight --help` lists everything.
+
+## Measure the gradient coils
+
+Scan an object with at least 6 round markers at known places, such as most MRI phantoms have. Correct the scan with `fieldstraight` as above, without `--coil-matrix`, then run:
+
+```
+fieldstraight-coils phantom.nii.gz layout.txt coils.txt --diameter 18.5
+```
+
+- `layout.txt` holds the true x y z of each marker's centre in mm, one marker per line. Any origin and any angle will do, because the command finds out how the object lay in the scanner.
+- `--diameter` is the markers' diameter in mm, at least 3 voxels. They may be brighter or darker than what surrounds them, or hollow with a dark wall. All markers must be the same size.
+- `--size-unknown` is for a layout that may be slightly too large or too small as a whole. Then only skew and uneven stretching are measured.
+
+It finds the markers by itself, says how well they fit before and after the correction, and warns you when the result is weak. Markers that all lie in one plane say nothing about stretching across that plane.
+
+`coils.txt` holds 3 rows of 3 numbers: multiplied by a point's true position (along the readout, first and second phase directions, in mm from the centre), they give the position where it shows up. A perfect scanner has ones on the diagonal and zeros elsewhere. Coils that bend rather than skew or stretch the image are not covered.
 
 ## Use it from Python
 
@@ -121,6 +137,8 @@ scan = read_ismrmrd("scan.h5")
 field_hz = field.on_grid(scan.kspace.shape[1:], scan.fov_mm)
 image = scan.crop(abs(conjugate_phase(scan.kspace[0], field_hz, scan.dwell_s)))
 ```
+
+`measure_coils` is the Python side of `fieldstraight-coils`.
 
 If the two scans used different shim settings, add the difference to `field_hz`. `fieldstraight.console` reads it from `meta.json`.
 
@@ -155,7 +173,7 @@ The radial script takes about two and a half minutes and runs the 1 × and 4 × 
 
 ## Limits
 
-One receive channel. One image per file: scans that hold several echoes or slices are refused. An overall shift of the image, from retuning the scanner between scans, is reported but not corrected. Radial scans are tested on simulations only, and there is no reader for a scanner's own radial files yet. Gradient coils are corrected only for a skew or scale that you have measured, or as part of a bend learned from flat walls. The command has been run on scans from one scanner. On Windows 11 (Python 3.13) and Linux it gives identical images; it has not been run on a Mac.
+One receive channel. One image per file: scans that hold several echoes or slices are refused. An overall shift of the image, from retuning the scanner between scans, is reported but not corrected. Radial scans are tested on simulations only, and there is no reader for a scanner's own radial files yet. Gradient coils are corrected only for a skew or scale that you have measured, or as part of a bend learned from flat walls. The command has been run on scans from one scanner. On Windows 11 (Python 3.13) and Linux it gives identical images. The tests also run on a Mac at every change, but no real scan has been corrected on one.
 
 ## Licence
 

@@ -11,9 +11,12 @@ import numpy as np
 
 from . import nifti
 from .cartesian import conjugate_phase, fourier, least_squares
+from .coils import measure_coils
 from .console import read_settings, shim_field
 from .fieldmap import grid_mm, measure_field
 from .io import Scan, read_ismrmrd
+
+MOST_SKEW = 0.2
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -67,13 +70,13 @@ def read_coil_matrix(path: Path) -> np.ndarray:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # an empty file is reported below
-            matrix = np.loadtxt(path)
+            matrix = np.loadtxt(path, encoding="utf-8")
     except (OSError, ValueError) as error:
         raise ValueError(f"{path} can't be read as numbers ({error})") from error
     if matrix.shape != (3, 3) or not np.isfinite(matrix).all():
         raise ValueError(f"{path} must hold 3 rows of 3 numbers")
-    if np.abs(matrix - np.eye(3)).max() > 0.2:
-        raise ValueError(f"{path} is more than 20% away from a perfect scanner's matrix (ones on the diagonal, zeros elsewhere)")
+    if np.abs(matrix - np.eye(3)).max() > MOST_SKEW:
+        raise ValueError(f"{path} is more than {MOST_SKEW:.0%} away from a perfect scanner's matrix (ones on the diagonal, zeros elsewhere)")
     return matrix
 
 
@@ -174,7 +177,7 @@ def run(args: argparse.Namespace) -> None:
     first = corrected if corrected.ndim == 3 else corrected[..., 0]
     _report(scan, first, total, dwell, scan.crop(~field.measured_on_grid(shape, scan.fov_mm)))
     if matrix is None:
-        _warn("skewed gradient coils are not corrected without --coil-matrix; on the one scanner tested, correcting the field alone made positions worse")
+        _warn("skewed gradient coils are not corrected without --coil-matrix (fieldstraight-coils can measure it); on the one scanner tested, correcting the field alone made positions worse")
     if scan.directions is None:
         _warn("the scan doesn't say how it was oriented, so left, right, front and back in the image are arbitrary")
 
@@ -185,8 +188,69 @@ def run(args: argparse.Namespace) -> None:
     _say("Research only. Do not use for diagnosis.")
 
 
+def _coils_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="fieldstraight-coils",
+        description="Measure how skewed or mis-scaled the gradient coils are, from an image of an object with round markers at known places.",
+        epilog="Give the result to fieldstraight with --coil-matrix. Research only.",
+    )
+    p.add_argument("image", type=Path, help="image of the object, made by fieldstraight without --coil-matrix (.nii or .nii.gz)")
+    p.add_argument("layout", type=Path, help="text file with the true x y z of each marker's centre in mm, one marker per line, at any angle and from any origin")
+    p.add_argument("output", type=Path, help="coil matrix to write (text file)")
+    p.add_argument("--diameter", type=float, required=True, metavar="MM", help="diameter of the markers")
+    p.add_argument("--size-unknown", action="store_true", help="the layout may be slightly too large or too small as a whole; measures skew and uneven stretching only")
+    p.add_argument("--overwrite", action="store_true", help="replace the output file if it exists")
+    return p
+
+
+def _numbers(path: Path) -> np.ndarray:
+    try:
+        lines = [line.split("#")[0].replace(",", " ").split() for line in path.read_text(encoding="utf-8-sig").splitlines()]
+        rows = [[float(v) for v in line] for line in lines if line]
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{path} can't be read as numbers ({error})") from error
+    if not rows or any(len(row) != 3 for row in rows):
+        raise ValueError(f"{path} must hold three numbers (x y z, in mm) on each line")
+    return np.array(rows)
+
+
+def run_coils(args: argparse.Namespace) -> None:
+    if args.output.exists() and not args.overwrite:
+        raise ValueError(f"{args.output} already exists; add --overwrite to replace it")
+    if not args.output.parent.is_dir():
+        raise ValueError(f"the folder {args.output.parent} does not exist")
+    layout = _numbers(args.layout)
+    image, affine = nifti.load(args.image)
+    voxel = np.linalg.norm(affine[:3, :3], axis=0)
+    coils = measure_coils(image, voxel, layout, args.diameter, size_known=not args.size_unknown)
+
+    _say(f"found {coils.found.sum()} of the {len(layout)} markers")
+    _say(f"markers sit {coils.error_without_mm:.2f} mm (rms) from where the others say they should be, and {coils.error_mm:.2f} mm once the coils are corrected")
+    if coils.error_mm > 0.9 * coils.error_without_mm:
+        _warn("correcting the coils hardly helps on this object, so they may be fine as they are; I'd leave --coil-matrix out")
+    if coils.error_mm > 0.5 * voxel.max():
+        _warn("the markers still don't fit well; check the layout, and that the image was corrected with a field scan")
+    if coils.flat:
+        _warn("the markers lie in one plane, so stretching or skew across that plane is not measured")
+    if coils.mirrored is not None and coils.mirrored != (np.linalg.det(affine[:3, :3]) < 0):
+        _warn("the layout only fits as its mirror image; either it was written down from the other side, or left and right are swapped in the image")
+    if np.abs(coils.matrix - np.eye(3)).max() > MOST_SKEW:
+        raise ValueError(f"the coils seem more than {MOST_SKEW:.0%} off, which is hard to believe; are the layout and the diameter right?")
+    note = f"measured by fieldstraight-coils from {args.image.name}; numbers good to about {coils.unsure:.4f}"
+    np.savetxt(args.output, coils.matrix, fmt="%.5f", header=note, encoding="utf-8")
+    _say(f"saved {args.output} (its numbers are good to about {coils.unsure:.4f}):")
+    _say("\n".join("  " + " ".join(f"{v:8.4f}" for v in row) for row in coils.matrix))
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    return _guarded(run, _parser().parse_args(argv))
+
+
+def main_coils(argv: list[str] | None = None) -> int:
+    return _guarded(run_coils, _coils_parser().parse_args(argv))
+
+
+def _guarded(run, args) -> int:
     try:
         run(args)
     except (ValueError, OSError) as error:
