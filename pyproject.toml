@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fieldstraight"
+version = "0.0.1"
+description = "Correct magnetic-field distortion in low-field MRI scans on an ordinary CPU"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10,<3.15"  # h5py has no ready-made 3.15 version yet
+dependencies = ["numpy>=1.24", "h5py>=3.8", "finufft>=2.3", "nibabel>=5", "scipy>=1.11"]
+
+[project.scripts]
+fieldstraight = "fieldstraight.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "simpleitk>=2.4"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
