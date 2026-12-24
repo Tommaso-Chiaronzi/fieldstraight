@@ -23,16 +23,20 @@ HEAD = np.dtype(
 )  # fmt: skip
 
 
-def write(path, readouts, trajectory="cartesian", channels=1, directions=((-1, 0, 0), (0, 0, -1), (0, 1, 0))):
+def write(path, readouts, trajectory="cartesian", channels=1, directions=((-1, 0, 0), (0, 0, -1), (0, 1, 0)), change=None, xml=XML):
     row = np.dtype([("head", HEAD), ("data", h5py.vlen_dtype(np.float32))])
     rows = np.empty(len(readouts), row)
     for i, (samples, where) in enumerate(readouts):
         where = (*where, 0, 0, 0, 0)[:7]
         rows[i]["head"] = (0, len(samples), 1, 1, channels, 4, 25.0, (1, 2, 3), *directions, where)
         rows[i]["data"] = np.asarray(samples, np.complex64).view(np.float32)
+    if change:
+        head = rows["head"].copy()
+        change(head)
+        rows["head"] = head
     with h5py.File(path, "w") as f:
         f.create_dataset("dataset/data", data=rows, dtype=row)
-        f.create_dataset("dataset/xml", data=[XML.format(trajectory).encode()], dtype=h5py.string_dtype())
+        f.create_dataset("dataset/xml", data=[xml.format(trajectory).encode()], dtype=h5py.string_dtype())
     return path
 
 
@@ -40,7 +44,7 @@ def test_places_averages_and_trims(tmp_path):
     line = np.arange(10) + 1j
     noise = (np.ones(30), (0, 0, 0))
     scan = read_ismrmrd(write(tmp_path / "a.h5", [(line, (3, 1, 0)), (3 * line, (3, 1, 0)), (line, (0, 0, 1)), noise]))
-    assert scan.kspace.shape == (2, 8, 4, 2)
+    assert scan.kspace.shape == (2, 8, 4, 2) and scan.filled == 1 / 8
     assert np.allclose(scan.kspace[0, :, 3, 1], 2 * line[1:9])
     assert np.allclose(scan.kspace[1, :, 0, 0], line[1:9])
     assert np.count_nonzero(np.abs(scan.kspace).sum(1)) == 2
@@ -64,3 +68,98 @@ def test_refuses_what_it_cannot_read(tmp_path):
 def test_missing_directions_are_not_made_up(tmp_path):
     scan = read_ismrmrd(write(tmp_path / "d.h5", [(np.ones(10), (0, 0, 0))], directions=((0, 0, 0),) * 3))
     assert scan.directions is None
+
+
+FULL = [(np.ones(10), (i, j, 0)) for i in range(4) for j in range(2)]
+
+
+def test_skips_readouts_marked_as_noise(tmp_path):
+    def mark(head):
+        head["flags"][-1] = 1 << 18
+
+    scan = read_ismrmrd(write(tmp_path / "a.h5", [*FULL, (np.full(10, 99), (0, 0, 0))], change=mark))
+    assert np.allclose(scan.kspace, 1) and scan.filled == 1
+
+
+def test_follows_the_stated_centre_of_k_space(tmp_path):
+    """Partial scans start late: here step 0 is just before the centre, which sits at index 2."""
+    early = XML.replace("<center>2</center>", "<center>1</center>")
+    scan = read_ismrmrd(write(tmp_path / "a.h5", [(np.ones(10), (0, 1, 0)), (np.ones(10), (2, 1, 0))], xml=early))
+    assert np.flatnonzero(np.abs(scan.kspace).sum((0, 1, 3))).tolist() == [1, 3]
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    ("sample_time_us", 50.0, "dwell"),
+    ("center_sample", 5, "dwell"),
+    ("position", (9, 9, 9), "position or direction"),
+    ("read_dir", (0, 1, 0), "position or direction"),
+])  # fmt: skip
+def test_refuses_settings_that_change_midway(tmp_path, field, value, reason):
+    def alter(head):
+        head[field][3] = value
+
+    with pytest.raises(ValueError, match=reason):
+        read_ismrmrd(write(tmp_path / "a.h5", FULL, change=alter))
+
+
+def test_refuses_an_echo_off_the_middle(tmp_path):
+    def shift(head):
+        head["center_sample"] = 3
+
+    with pytest.raises(ValueError, match="centred on the echo"):
+        read_ismrmrd(write(tmp_path / "a.h5", FULL, change=shift))
+
+
+@pytest.mark.parametrize("place, name", [(3, "contrast"), (4, "slice"), (5, "phase"), (6, "set")])
+def test_refuses_several_images_in_one_file(tmp_path, place, name):
+    second = [0] * 7
+    second[place] = 1
+    with pytest.raises(ValueError, match=f"told apart by '{name}'"):
+        read_ismrmrd(write(tmp_path / "a.h5", [*FULL, (np.ones(10), second)]))
+
+
+def test_refuses_readouts_outside_the_matrix(tmp_path):
+    for where in ((4, 0, 0), (0, 2, 0)):
+        with pytest.raises(ValueError, match="outside the scan's matrix"):
+            read_ismrmrd(write(tmp_path / "a.h5", [*FULL, (np.ones(10), where)]))
+    late = XML.replace("<center>2</center>", "<center>3</center>")
+    with pytest.raises(ValueError, match="outside the scan's matrix"):
+        read_ismrmrd(write(tmp_path / "a.h5", FULL, xml=late))
+
+
+@pytest.mark.parametrize("old, new, reason", [
+    ("<x>8</x>", "<x>0</x>", "impossible encodedSpace/matrixSize"),
+    ("<x>400</x>", "<x>-400</x>", "impossible encodedSpace/fieldOfView_mm"),
+    ("<x>400</x>", "<x>nan</x>", "impossible encodedSpace/fieldOfView_mm"),
+    ("<x>400</x>", "<x>wide</x>", "unreadable encodedSpace/fieldOfView_mm"),
+    ("<x>400</x>", "", "lacks encodedSpace/fieldOfView_mm"),
+    ("<reconSpace><matrixSize><x>4</x>", "<reconSpace><matrixSize><x>9</x>", "9 pixels from 8 samples"),
+    ("<y>4</y><z>2</z></matrixSize>\n<fieldOfView_mm><x>400", "<y>60000</y><z>60000</z></matrixSize>\n<fieldOfView_mm><x>400", "far too few"),
+])  # fmt: skip
+def test_refuses_impossible_headers(tmp_path, old, new, reason):
+    assert old in XML
+    with pytest.raises(ValueError, match=reason):
+        read_ismrmrd(write(tmp_path / "a.h5", FULL, xml=XML.replace(old, new)))
+
+
+def test_refuses_damaged_data(tmp_path):
+    path = write(tmp_path / "a.h5", FULL)
+    with h5py.File(path, "r+") as f:
+        row = f["dataset/data"][3]
+        row["data"] = row["data"][:6]
+        f["dataset/data"][3] = row
+    with pytest.raises(ValueError, match="fewer samples"):
+        read_ismrmrd(path)
+    # The second of three images is missing.
+    gap = [(line, (i, j, r)) for r in (0, 2) for line, (i, j, _) in FULL]
+    with pytest.raises(ValueError, match="only 0% of its readouts"):
+        read_ismrmrd(write(tmp_path / "b.h5", gap))
+
+
+def test_odd_sizes_are_cropped_around_the_centre():
+    from fieldstraight.io import Scan
+
+    for n, keep in ((9, 5), (9, 4), (8, 5), (8, 8)):
+        scan = Scan(np.zeros((1, n, 1, 1)), (1.0, 1.0, 1.0), (keep, 1, 1), 1e-5, 1.0)
+        kept = scan.crop(np.arange(n)[:, None, None])[:, 0, 0]
+        assert len(kept) == keep and kept[keep // 2] == n // 2

@@ -110,3 +110,35 @@ def test_bad_input_is_refused(change, message):
     s, f = np.ones(SHAPE, complex), field(*axes(SHAPE), 1)
     with pytest.raises(ValueError, match=message):
         conjugate_phase(*change(s, f))
+
+
+@pytest.mark.parametrize("shape", [(8, 6, 4), (9, 7, 5)])
+def test_both_methods_match_the_textbook_sums(shape):
+    """Phase included, for even and odd sizes, against the signal model written out in full."""
+    rng = np.random.default_rng(2)
+    r = np.stack([a.ravel() for a in np.meshgrid(*[(np.arange(n) - n // 2) / n for n in shape], indexing="ij")])
+    k = np.stack([a.ravel() for a in np.meshgrid(*[np.arange(n) - n // 2 for n in shape], indexing="ij")])
+    f = rng.uniform(-0.4, 0.4, shape) / (DWELL * shape[0])
+    model = np.exp(-2j * np.pi * (k.T @ r + np.outer(k[0] * DWELL, f.ravel())))
+    s = rng.standard_normal(shape) + 1j * rng.standard_normal(shape)
+    size = s.size
+    plain = np.exp(2j * np.pi * (r.T @ k)) @ s.ravel() / size
+    assert np.allclose(fourier(s).ravel(), plain)
+    assert np.allclose(conjugate_phase(s, f, DWELL, batch=3).ravel(), model.conj().T @ s.ravel() / size)
+    solved = np.linalg.solve(model.conj().T @ model + 0.02 * size * np.eye(size), model.conj().T @ s.ravel())
+    assert np.allclose(least_squares(s, f, DWELL, batch=3).ravel(), solved)
+
+
+def test_bad_numbers_are_refused():
+    s, f = np.ones((4, 2, 2), complex), np.zeros((4, 2, 2))
+    hole = np.where(np.arange(16).reshape(4, 2, 2) == 5, np.nan, 1)
+    for solve in (conjugate_phase, least_squares):
+        with pytest.raises(ValueError, match="kspace holds NaN"):
+            solve(s * hole, f, DWELL)
+        with pytest.raises(ValueError, match="field map holds NaN"):
+            solve(s, f * hole, DWELL)
+        with pytest.raises(ValueError, match="dwell"):
+            solve(s, f, 0)
+    for damping in (0, -1, np.nan):
+        with pytest.raises(ValueError, match="damping"):
+            least_squares(s, f, DWELL, damping=damping)

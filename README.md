@@ -96,7 +96,7 @@ fieldstraight scan.h5 field_scan.h5 corrected.nii.gz
 
 If the scanner software (Nexus Console) left a `meta.json` next to each scan, the delays and the shim settings are read from there. Keep each scan in its own folder with its `meta.json`. Without one, give the delays yourself, for example `--delays-ms 0 0.75 1.5`, and use the same shim settings for both scans.
 
-The command says how far it moved things. It warns you when part of the object lies outside the region where the field was measured, or where the field folded the image onto itself.
+The command says how far it moved things. It warns you when part of the object lies where the field was not measured, where the field folded the image onto itself, or when many readouts are missing. It refuses a field scan that is too noisy to give a smooth field, and files that are damaged or contradict themselves.
 
 **On a new scanner, test it on an object of known shape first.** The command cannot tell whether a scanner counts the field in the opposite direction. If the object comes out more bent than before, add `--reverse`.
 

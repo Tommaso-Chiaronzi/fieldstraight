@@ -70,3 +70,21 @@ def test_outside_the_measured_region_is_blank():
     assert not bend.covers(80.0, *CENTRE)
     assert not bend.covers(0.0, CENTRE[0] + 60, CENTRE[1])
     assert straighten(np.ones((100, 60, 30)), (240.0, 180.0, 160.0), bend)[0].max() == pytest.approx(0)
+
+
+def test_every_wall_counts_the_same():
+    """A wall seen at 50 times more points must not drown out the others."""
+    bend = true_bend()
+    few = walls(bend, noise=0.3)
+    many = [Wall(w.depth_mm, np.repeat(w.across_mm, n, 0), np.repeat(w.seen_mm, n)) for w, n in zip(few, (50, 1, 1))]
+    assert np.allclose(learn_bend(few, CENTRE).weights, learn_bend(many, CENTRE).weights)
+
+
+def test_folded_parts_are_blank_not_negative():
+    slope = (_bending(4, 31.0, 0.0, 0.0) - _bending(4, 29.0, 0.0, 0.0)) / 2
+    fold = Bend(-3 * slope / (slope @ slope), 4, CENTRE, 45.0, (-50.0, 50.0))
+    grid = np.meshgrid(*grid_mm((120, 60, 30), (120.0, 180.0, 150.0)), indexing="ij")
+    stretch = 1 + np.gradient(fold.shift_mm(*grid), 1.0, axis=0)
+    fixed = straighten(np.ones((120, 60, 30)), (120.0, 180.0, 150.0), fold)
+    assert (stretch[fold.covers(*grid)] < 0).any()
+    assert fixed.min() == 0

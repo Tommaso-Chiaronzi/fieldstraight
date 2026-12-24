@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 _NOISE = 1 << 18  # ISMRMRD flag 19, ACQ_IS_NOISE_MEASUREMENT
+_LEAST_FILLED = 0.1  # below this, the header describes another scan or most of the data is lost
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,8 @@ class Scan:
 
     ``directions`` holds one unit vector per axis, pointing to the patient's
     left, back and head as the file states them, or None if it does not.
+    ``filled`` is the share of phase-encode steps that were measured, in the
+    emptiest repetition. The others are zero.
     """
 
     kspace: np.ndarray
@@ -35,9 +38,16 @@ class Scan:
 
 def _triple(node, path, kind):
     found = [node.findtext(f"{path}/{{*}}{axis}") for axis in "xyz"]
+    path = path.replace("{*}", "")
     if None in found:
         raise ValueError(f"the scan's header lacks {path}")
-    return tuple(kind(v) for v in found)
+    try:
+        values = tuple(kind(v) for v in found)
+    except ValueError as error:
+        raise ValueError(f"the scan's header has an unreadable {path} ({error})") from error
+    if not all(np.isfinite(v) and v > 0 for v in values):
+        raise ValueError(f"the scan's header has an impossible {path}: {' x '.join(found)}")
+    return values
 
 
 def _directions(head) -> np.ndarray | None:
@@ -60,6 +70,8 @@ def read_ismrmrd(path: str | Path, group: str = "dataset") -> Scan:
     shape = _triple(encoding, "{*}encodedSpace/{*}matrixSize", int)
     fov = _triple(encoding, "{*}encodedSpace/{*}fieldOfView_mm", float)
     recon = _triple(encoding, "{*}reconSpace/{*}matrixSize", int)
+    if shape[0] < 2 or recon[0] > shape[0]:
+        raise ValueError(f"the scan's header asks for {recon[0]} pixels from {shape[0]} samples per readout")
 
     keep = (head["flags"] & _NOISE) == 0
     useful = head["number_of_samples"].astype(int) - head["discard_pre"] - head["discard_post"]
@@ -92,20 +104,28 @@ def read_ismrmrd(path: str | Path, group: str = "dataset") -> Scan:
             raise ValueError("a readout lies outside the scan's matrix")
 
     repetition = head["idx"]["repetition"].astype(int)
+    # Checked before making room for the image, whose size comes from the header alone.
+    if len(rows) < _LEAST_FILLED * (int(repetition.max()) + 1) * shape[1] * shape[2]:
+        raise ValueError(f"the file holds only {len(rows)} readouts, far too few for the image its header describes")
     total = np.zeros((repetition.max() + 1, shape[1], shape[2], shape[0]), np.complex128)
     count = np.zeros(total.shape[:3])
     for row, *where in zip(rows, repetition, *steps):
         first = int(row["head"]["discard_pre"])
         line = row["data"].view(np.complex64)[first : first + shape[0]]
+        if len(line) != shape[0]:
+            raise ValueError("a readout holds fewer samples than it should; the file is damaged")
         total[tuple(where)] += line
         count[tuple(where)] += 1
+    filled = float((count > 0).mean(axis=(1, 2)).min())
+    if filled < _LEAST_FILLED:
+        raise ValueError(f"an image in the file has only {filled:.0%} of its readouts")
     total /= np.maximum(count, 1)[..., None]
     return Scan(
         kspace=np.moveaxis(total, 3, 1),
         fov_mm=fov,
         recon_shape=recon,
         dwell_s=float(dwell[0]) * 1e-6,
-        filled=float((count > 0).mean()),
+        filled=filled,
         directions=_directions(head),
         centre_mm=tuple(float(v) for v in head["position"][0]),
     )

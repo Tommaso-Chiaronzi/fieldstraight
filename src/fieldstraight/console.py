@@ -29,18 +29,22 @@ def read_settings(scan_path: str | Path) -> Settings | None:
     if not path.is_file():
         return None
     try:
-        meta = json.loads(path.read_text(encoding="utf-8"))
+        meta = json.loads(path.read_text(encoding="utf-8-sig"))
         definitions = meta["sequence"]["definitions"]
         order = str(definitions["channel_order"]).replace(" ", "")
         used = meta["acquisition_parameter"]
         tx = meta["device_configuration"]["tx"]
         channel = [used["channel_assignment"][axis] - 1 for axis in "xyz"]
+        if min(channel) < 0:
+            raise ValueError("channels count from 1")
         offset_v = np.array([used["gradient_offset"][axis] for axis in "xyz"], float) * 1e-3
         amps = offset_v * np.array(tx["gpa_gain"], float)[channel]
         shim = amps * np.array(tx["gradient_efficiency"], float)[channel] * GAMMA_HZ_PER_T * 1e-3
         tuned = float(used["larmor_frequency"])
         delays = definitions.get("ro_shifts")
         delays = None if delays is None else tuple(float(v) for v in delays)
+        if not (np.isfinite(shim).all() and np.isfinite(tuned)):
+            raise ValueError("a gradient offset, gain or frequency is missing")
     except (KeyError, TypeError, ValueError, IndexError) as error:
         raise ValueError(f"{path} is not laid out as expected ({error!r})") from error
     if order != "xyz":

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +47,8 @@ def _check_outputs(paths, overwrite: bool) -> None:
 
 
 def _read(path: Path) -> Scan:
+    if path.is_dir():
+        raise ValueError(f"{path} is a folder, not a scan file")
     if not path.is_file():
         raise ValueError(f"{path} does not exist")
     try:
@@ -54,12 +57,17 @@ def _read(path: Path) -> Scan:
         raise ValueError(f"{path}: {error}") from error
     if not (np.isfinite(scan.dwell_s) and scan.dwell_s > 0):
         raise ValueError(f"{path}: the time between samples is missing, so the shift can't be worked out")
+    # Leaving out the corners of k-space, as many scans do, still fills 78%.
+    if scan.filled < 0.75:
+        _warn(f"{path} holds only {scan.filled:.0%} of the scan's readouts; the image may be blurred or show ghosts")
     return scan
 
 
 def read_coil_matrix(path: Path) -> np.ndarray:
     try:
-        matrix = np.loadtxt(path)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # an empty file is reported below
+            matrix = np.loadtxt(path)
     except (OSError, ValueError) as error:
         raise ValueError(f"{path} can't be read as numbers ({error})") from error
     if matrix.shape != (3, 3) or not np.isfinite(matrix).all():
@@ -117,7 +125,7 @@ def _report(scan: Scan, image, total_hz, dwell_s, beyond) -> None:
     _say(f"moved the object by up to {np.percentile(shift, 99):.1f} mm (typically {np.median(shift):.1f} mm)")
     outside = beyond[bright].mean()
     if outside > 0.01:
-        _warn(f"{outside:.0%} of the object lies outside the region where the field was measured; don't trust its shape there")
+        _warn(f"{outside:.0%} of the object lies where the field was not measured; don't trust its shape there")
     stretch = 1 + np.gradient(total_hz, axis=0) * dwell_s * scan.kspace.shape[1]
     folded = (scan.crop(stretch)[bright] <= 0.05).mean()
     if folded > 0.001:
@@ -163,9 +171,8 @@ def run(args: argparse.Namespace) -> None:
         return images[..., 0] if images.shape[-1] == 1 else images
 
     corrected = finish([np.abs(solve(k, total, dwell)) for k in scan.kspace], matrix)
-    distance = np.sqrt(sum(a**2 for a in np.meshgrid(*axes, indexing="ij")))
     first = corrected if corrected.ndim == 3 else corrected[..., 0]
-    _report(scan, first, total, dwell, scan.crop(distance > field.radius_mm))
+    _report(scan, first, total, dwell, scan.crop(~field.measured_on_grid(shape, scan.fov_mm)))
     if matrix is None:
         _warn("skewed gradient coils are not corrected without --coil-matrix; on the one scanner tested, correcting the field alone made positions worse")
     if scan.directions is None:
@@ -184,6 +191,9 @@ def main(argv: list[str] | None = None) -> int:
         run(args)
     except (ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
+        return 1
+    except MemoryError:
+        print("error: this scan needs more memory than the computer has free", file=sys.stderr)
         return 1
     return 0
 

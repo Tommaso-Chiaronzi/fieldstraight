@@ -83,3 +83,14 @@ def test_bad_input_is_refused():
         reconstruct_radial(np.where(np.arange(len(good)) == 3, np.nan, good), SCAN, SHAPE)
     with pytest.raises(ValueError, match="one time per sample"):
         RadialModel(SCAN.k, SCAN.time_s[:-1], SHAPE)
+
+
+def test_reaches_the_weighted_least_squares_answer_in_few_steps():
+    r = np.stack([a.ravel() for a in positions()])
+    model = np.exp(-2j * np.pi * (SCAN.k @ r + np.outer(SCAN.time_s, field().ravel())))
+    signal = model @ ball().ravel()
+    weight = SCAN.volume / np.prod(SHAPE)
+    normal = (model.conj().T * weight) @ model + 0.05 * np.eye(model.shape[1])
+    want = np.linalg.solve(normal, model.conj().T @ (weight * signal)).reshape(SHAPE)
+    got = reconstruct_radial(signal, SCAN, SHAPE, field(), damping=0.05, iterations=16, tolerance=1e-5)
+    assert np.linalg.norm(got - want) < 2e-3 * np.linalg.norm(want)
