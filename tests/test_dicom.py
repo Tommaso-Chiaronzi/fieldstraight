@@ -77,16 +77,27 @@ def test_says_what_it_is_and_guesses_nothing(tmp_path):
     dicom.save(tmp_path / "d", np.random.default_rng(0).random(SHAPE), make_scan(taken=datetime(2026, 7, 23, 11, 26, 55)), "Corrected for tests")
     slices = [pydicom.dcmread(f) for f in files(tmp_path / "d")]
     first = slices[0]
-    assert "NOT FOR DIAGNOSIS" in first.SeriesDescription and "NOT FOR DIAGNOSIS" in first.ImageComments
+    assert "NOT FOR DIAGNOSIS" in first.StudyDescription and "NOT FOR DIAGNOSIS" in first.SeriesDescription and "NOT FOR DIAGNOSIS" in first.ImageComments
     assert first.ImageType[0] == "DERIVED" and first.DerivationDescription == "Corrected for tests"
     assert (first.StudyDate, first.StudyTime) == ("20260723", "112655")
-    for tag in ("PatientName", "PatientID", "PatientBirthDate", "PatientSex", "PatientPosition", "EchoTime", "RepetitionTime"):
+    for tag in ("PatientName", "PatientBirthDate", "PatientSex", "PatientPosition", "EchoTime", "RepetitionTime"):
         assert tag in first and not first[tag].value
     assert (first.Rows, first.Columns) == (5, 6)
     assert np.allclose(first.PixelSpacing, (4, 3)) and first.SliceThickness == 6
     assert 0 < first.WindowCenter < first.WindowWidth <= 32767
     assert len({s.SOPInstanceUID for s in slices}) == len(slices)
     assert len({(s.SeriesInstanceUID, s.StudyInstanceUID, s.FrameOfReferenceUID) for s in slices}) == 1
+
+
+def test_an_archive_cannot_mix_up_two_unnamed_scans(tmp_path):
+    ids = []
+    for name in ("one", "two"):
+        dicom.save(tmp_path / name, np.ones(SHAPE), make_scan(), "test")
+        slices = [pydicom.dcmread(f) for f in files(tmp_path / name)]
+        (patient, study), = {(s.PatientID, s.StudyID) for s in slices}
+        assert patient.startswith("UNKNOWN-") and 0 < len(study) <= 16
+        ids.append((patient, study))
+    assert ids[0][0] != ids[1][0] and ids[0][1] != ids[1][1]
 
 
 def test_repetitions_become_series_with_one_brightness_scale(tmp_path):

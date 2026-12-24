@@ -97,7 +97,7 @@ fieldstraight scan.h5 field_scan.h5 corrected.nii.gz
 
 If the scanner software (Nexus Console) left a `meta.json` next to each scan, the delays and the shim settings are read from there. Keep each scan in its own folder with its `meta.json`. Without one, give the delays yourself, for example `--delays-ms 0 0.75 1.5`, and use the same shim settings for both scans.
 
-The DICOM files are marked "RESEARCH ONLY, NOT FOR DIAGNOSIS" in the series name. They hold no patient name or ID, and scan settings such as the echo time are left empty, not guessed. If the scan file says nothing about orientation, `--dicom` is refused, because a viewer would mark left and right anyway. Brightness is rescaled, so its numbers mean nothing by themselves.
+The DICOM files are marked "RESEARCH ONLY, NOT FOR DIAGNOSIS" in the study and series names. They hold no patient name. The patient ID is a random placeholder such as `UNKNOWN-3f9a1c07be52`, new each time you save, because archives put all scans with an empty ID under one patient. Scan settings such as the echo time are left empty, not guessed. If the scan file says nothing about orientation, `--dicom` is refused, because a viewer would mark left and right anyway. Brightness is rescaled, so its numbers mean nothing by themselves.
 
 The command says how far it moved things. It warns you when part of the object lies where the field was not measured, where the field folded the image onto itself, or when many readouts are missing. It refuses a field scan that is too noisy to give a smooth field, and files that are damaged or contradict themselves.
 
@@ -176,7 +176,7 @@ The radial script takes about two and a half minutes and runs the 1 × and 4 × 
 
 ## Limits
 
-One receive channel. One image per file: scans that hold several echoes or slices are refused. An overall shift of the image, from retuning the scanner between scans, is reported but not corrected. Radial scans are tested on simulations only, and there is no reader for a scanner's own radial files yet. Gradient coils are corrected only for a skew or scale that you have measured, or as part of a bend learned from flat walls. The DICOM files were checked with two independent readers (GDCM and dcm2niix), but not in a hospital's own viewer. The command has been run on scans from one scanner. On Windows 11 (Python 3.13) and Linux it gives identical images. The tests also run on a Mac at every change, but no real scan has been corrected on one.
+One receive channel. One image per file: scans that hold several echoes or slices are refused. An overall shift of the image, from retuning the scanner between scans, is reported but not corrected. Radial scans are tested on simulations only, and there is no reader for a scanner's own radial files yet. Gradient coils are corrected only for a skew or scale that you have measured, or as part of a bend learned from flat walls. The DICOM files were opened in the OHIF viewer through an Orthanc archive, and checked with two independent readers (GDCM and dcm2niix), but not in a hospital's own viewer. The command has been run on scans from one scanner. On Windows 11 (Python 3.13) and Linux it gives identical images. The tests also run on a Mac at every change, but no real scan has been corrected on one.
 
 ## Licence
 

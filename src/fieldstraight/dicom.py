@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -108,16 +109,20 @@ def _common(to_mm: np.ndarray, scan: Scan, description: str, window: float):
     d.ImageType = ["DERIVED", "PRIMARY", "OTHER"]
     d.Modality = "MR"
     d.Manufacturer = "fieldstraight"
-    d.SeriesDescription = NOTE
+    d.StudyDescription = d.SeriesDescription = NOTE
     d.ImageComments = NOTE
     d.DerivationDescription = description
     # Left empty rather than guessed. DICOM allows that for all of these.
-    for name in ("PatientName", "PatientID", "PatientBirthDate", "PatientSex", "ReferringPhysicianName", "StudyID"):
+    for name in ("PatientName", "PatientBirthDate", "PatientSex", "ReferringPhysicianName"):
         setattr(d, name, "")
     for name in ("AccessionNumber", "PatientPosition", "PositionReferenceIndicator", "Laterality"):
         setattr(d, name, "")
     for name in ("ScanOptions", "RepetitionTime", "EchoTime", "EchoTrainLength"):
         setattr(d, name, None)
+    # Archives file everything with an empty patient ID under one patient, so
+    # the scans of two people would be mixed up.
+    d.StudyID = secrets.token_hex(6)
+    d.PatientID = f"UNKNOWN-{d.StudyID}"
     d.StudyInstanceUID, d.FrameOfReferenceUID = generate_uid(prefix=None), generate_uid(prefix=None)
     d.StudyDate = d.SeriesDate = scan.taken.strftime("%Y%m%d") if scan.taken else ""
     d.StudyTime = d.SeriesTime = scan.taken.strftime("%H%M%S") if scan.taken else ""
